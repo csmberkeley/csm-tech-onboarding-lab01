@@ -1,0 +1,14 @@
+{
+  // Same compiler settings as csm_web's tsconfig.json.
+  "compilerOptions": {
+    "target": "es2019",
+    "module": "commonjs",
+    "jsx": "react",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "types": ["jest"],
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["./csm_web/frontend/src/**/*.tsx", "./csm_web/frontend/src/**/*.ts"]
+}
