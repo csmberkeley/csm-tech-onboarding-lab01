@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""
+Lab 1 autograder.
+
+    python3 grader            # grade every problem
+    python3 grader -q 3       # grade one problem (repeat -q for more)
+    python3 grader -v         # show full failure output
+    python3 grader --list     # list problems, points, and files
+
+Each problem is graded by one Jest test file in csm_web/frontend/src/tests/lab/.
+A problem earns its points only when every test in its file passes.
+"""
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+TESTS = "csm_web/frontend/src/tests/lab"
+SRC = "csm_web/frontend/src"
+OUT_DIR = ROOT / ".grader"
+
+PROBLEMS = [
+    {"id": "1", "title": "CourseCard: props & JSX", "points": 1,
+     "file": f"{SRC}/components/CourseCard.tsx", "test": f"{TESTS}/P1_CourseCard.test.tsx"},
+    {"id": "2", "title": "CourseList: state & lists", "points": 2,
+     "file": f"{SRC}/components/CourseList.tsx", "test": f"{TESTS}/P2_CourseList.test.tsx"},
+    {"id": "3", "title": "Course query hooks", "points": 2,
+     "file": f"{SRC}/utils/queries/courses.tsx", "test": f"{TESTS}/P3_CourseQueries.test.tsx"},
+    {"id": "4", "title": "CoursePage: routing & loading states", "points": 2,
+     "file": f"{SRC}/components/course/CoursePage.tsx", "test": f"{TESTS}/P4_CoursePage.test.tsx"},
+    {"id": "5", "title": "Section update mutation", "points": 1,
+     "file": f"{SRC}/utils/queries/sections.tsx", "test": f"{TESTS}/P5_SectionMutation.test.tsx"},
+    {"id": "6", "title": "SectionCard: editing a description", "points": 2,
+     "file": f"{SRC}/components/course/SectionCard.tsx", "test": f"{TESTS}/P6_SectionCard.test.tsx"},
+]
+BY_ID = {p["id"]: p for p in PROBLEMS}
+
+GREEN, RED, DIM, BOLD, RESET = ("\033[32m", "\033[31m", "\033[2m", "\033[1m", "\033[0m") if sys.stdout.isatty() else ("",) * 5
+
+
+def run_jest(problem, verbose):
+    """Run one problem's test file and return (passed, total, failures)."""
+    out = OUT_DIR / f"p{problem['id']}.json"
+    out.unlink(missing_ok=True)
+    jest = ROOT / "node_modules" / ".bin" / "jest"
+    cmd = [str(jest), "--ci", "--json", f"--outputFile={out}", problem["test"]]
+    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=300)
+    if not out.exists():
+        # jest crashed before writing results (e.g. a syntax error in a config file)
+        return 0, 0, [("Jest did not run", proc.stderr.strip() or proc.stdout.strip())]
+
+    results = json.loads(out.read_text())
+    passed, total, failures = results["numPassedTests"], results["numTotalTests"], []
+    for suite in results["testResults"]:
+        if suite["status"] == "failed" and not suite["assertionResults"]:
+            # the whole file failed to load: usually a TypeScript error in your code
+            failures.append(("Test file failed to run (check for TypeScript errors)", suite["message"]))
+        for test in suite["assertionResults"]:
+            if test["status"] != "passed":
+                failures.append((test["fullName"], "\n".join(test["failureMessages"])))
+    return passed, total, failures
+
+
+def first_line(message):
+    for line in message.splitlines():
+        line = line.strip()
+        # strip ANSI color codes jest adds
+        while "\x1b[" in line:
+            start = line.index("\x1b[")
+            end = line.find("m", start)
+            line = line[:start] + line[end + 1:]
+        if line:
+            return line
+    return ""
+
+
+def main():
+    parser = argparse.ArgumentParser(description="CSM Tech Lab 1 autograder")
+    parser.add_argument("-q", "--question", action="append", help="problem to grade (repeatable)")
+    parser.add_argument("-v", "--verbose", action="store_true", help="show full failure output")
+    parser.add_argument("--list", action="store_true", help="list problems and exit")
+    args = parser.parse_args()
+
+    if args.list:
+        for p in PROBLEMS:
+            print(f"  {p['id']}. {p['title']:<40} {p['points']} pt{'s' if p['points'] > 1 else ''}   {p['file']}")
+        return 0
+
+    if not (ROOT / "node_modules" / ".bin" / "jest").exists():
+        print(f"{RED}Jest isn't installed. Run `npm ci` in the repo root first.{RESET}")
+        return 1
+    if shutil.which("node") is None:
+        print(f"{RED}Node isn't on your PATH. See the README's setup section.{RESET}")
+        return 1
+
+    selected = PROBLEMS
+    if args.question:
+        unknown = [q for q in args.question if q not in BY_ID]
+        if unknown:
+            print(f"Unknown problem(s): {', '.join(unknown)}. Try --list.")
+            return 1
+        selected = [BY_ID[q] for q in args.question]
+
+    OUT_DIR.mkdir(exist_ok=True)
+    earned = 0
+    for p in selected:
+        print(f"{BOLD}Problem {p['id']}: {p['title']}{RESET} {DIM}({p['file']}){RESET}")
+        passed, total, failures = run_jest(p, args.verbose)
+        if total and passed == total:
+            earned += p["points"]
+            print(f"  {GREEN}✔ {passed}/{total} tests passed  +{p['points']}{RESET}\n")
+            continue
+        print(f"  {RED}✘ {passed}/{total} tests passed  +0{RESET}")
+        shown = failures if args.verbose else failures[:5]
+        for name, message in shown:
+            print(f"    {RED}•{RESET} {name}")
+            if args.verbose:
+                print("\n".join("        " + line for line in message.splitlines()))
+            else:
+                print(f"      {DIM}{first_line(message)}{RESET}")
+        if len(failures) > len(shown):
+            print(f"    {DIM}...and {len(failures) - len(shown)} more (use -v to see everything){RESET}")
+        print()
+
+    possible = sum(p["points"] for p in selected)
+    color = GREEN if earned == possible else RED
+    print(f"{BOLD}Score: {color}{earned}/{possible}{RESET}")
+    return 0 if earned == possible else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
